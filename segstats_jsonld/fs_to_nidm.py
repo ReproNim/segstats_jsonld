@@ -413,6 +413,10 @@ class SubjectLookupError(LookupError):
     """The subject the stats belong to cannot be identified in the input NIDM."""
 
 
+class ProjectLookupError(LookupError):
+    """The input NIDM has no nidm:Project to attach the stats to."""
+
+
 def normalise_subject_id(subject_id):
     '''
     The form two subject ids are compared in: without a leading "sub-" and
@@ -596,7 +600,13 @@ def add_seg_data(nidmdoc, header, subjid, fs_stats_entity_id, add_to_nidm=False,
     :param created_agents: set of subject agents created by earlier calls in the same run
         (see find_subject); updated in place
     :return:
+    :raises ProjectLookupError: with add_to_nidm, when nidmdoc has no nidm:Project
     :raises SubjectLookupError: with add_to_nidm, when the subject cannot be identified
+
+    The stats activity is made part of (dct:isPartOf) the nidm:Sessions the used acquisitions
+    belong to (all of them, when the named images come from several sessions); when none of
+    them belongs to a Session, of every nidm:Project in nidmdoc. No Session is ever created. A
+    new document (add_to_nidm=False) gets a new Project and no Session.
     '''
 
     #for each of the header items create a dictionary where namespaces are freesurfer
@@ -614,7 +624,12 @@ def add_seg_data(nidmdoc, header, subjid, fs_stats_entity_id, add_to_nidm=False,
 
     # identify the input subject before anything is added, so a lookup that
     # fails leaves the graph as it was
+    used_acquisitions = []
     if add_to_nidm:
+        if (None, RDF.type, Constants.NIDM['Project']) not in nidmdoc:
+            raise ProjectLookupError("the input NIDM has no nidm:Project to add the FreeSurfer stats "
+                                     "to; give a NIDM file made by bidsmri2nidm, or omit -n to write "
+                                     "a new document")
         if created_agents is None:
             created_agents = set()
         participant_agent = find_subject(nidmdoc, subjid, forceagent, created_agents)
@@ -806,7 +821,9 @@ def main():
                              'computed from (several for repeated runs). The stats are linked to the input NIDM '
                              'acquisitions with those file names if each name matches exactly one of the subject\'s '
                              'anatomical acquisitions, and left unlinked otherwise. Without it the stats are linked '
-                             'only when the subject has a single anatomical acquisition')
+                             'only when the subject has a single anatomical acquisition. The stats are part of the '
+                             'input NIDM Session(s) of the linked acquisitions, or of its Project when none '
+                             'of them belongs to a Session or the stats are left unlinked')
     args = parser.parse_args()
 
 
@@ -832,7 +849,7 @@ def main():
 
     try:
         _convert(args)
-    except SubjectLookupError as err:
+    except (SubjectLookupError, ProjectLookupError) as err:
         # nothing has been written when the lookup fails
         sys.exit("fs_to_nidm.py: error: %s" % err)
 

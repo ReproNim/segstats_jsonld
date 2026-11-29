@@ -12,10 +12,12 @@ of their own, disconnected from the one their image was acquired in.
 """
 from types import SimpleNamespace
 
+import pytest
 from rdflib import BNode, Graph, Literal, Namespace, RDF, URIRef, XSD
 
 from segstats_jsonld._pynidm import NIDM_SUBJECTID_URI, Constants
-from segstats_jsonld.fs_to_nidm import add_seg_data
+from segstats_jsonld.fs_to_nidm import ProjectLookupError, add_seg_data
+from segstats_jsonld.tests.test_cli_options import make_subject_dir, md5, run
 
 NFO = Namespace("http://www.semanticdesktop.org/ontologies/2007/03/22/nfo#")
 BIDS = Namespace("http://bids.neuroimaging.io/")
@@ -125,3 +127,113 @@ def test_a_new_document_has_no_session():
     assert _sessions(graph) == set()
     (project,) = graph.subjects(RDF.type, Constants.NIDM["Project"])
     assert _part_of(graph) == {project}
+
+
+def test_an_acquisition_activity_part_of_something_other_than_a_session_is_not_a_session():
+    graph = _input_graph(sessions=("1",), in_session=False)
+    graph.add((EX["activity/acq-1"], Constants.DCT["isPartOf"], EX["study-arm"]))
+
+    add_seg_data(graph, {}, SUBJECT, STATS, add_to_nidm=True)
+
+    assert _part_of(graph) == {PROJECT}
+
+
+def test_images_named_from_two_sessions_make_the_stats_part_of_both():
+    graph = _input_graph()
+
+    add_seg_data(graph, {}, SUBJECT, STATS, add_to_nidm=True, acq_filename=[_t1w("1"), _t1w("2")])
+
+    assert _part_of(graph) == {EX["session/1"], EX["session/2"]}
+
+
+def test_without_a_session_the_stats_are_part_of_every_project():
+    graph = _input_graph()
+    other = EX["other-project"]
+    graph.add((other, RDF.type, Constants.NIDM["Project"]))
+
+    add_seg_data(graph, {}, SUBJECT, STATS, add_to_nidm=True)
+
+    assert _part_of(graph) == {PROJECT, other}
+
+
+def test_csv_rows_cannot_name_an_image_so_a_multisession_subject_goes_to_the_project():
+    graph = _input_graph()
+
+    add_seg_data(graph, {}, SUBJECT, STATS, add_to_nidm=True, from_csv=True)
+
+    assert _part_of(graph) == {PROJECT}
+
+
+def test_a_subject_added_by_forcenidm_has_no_acquisition_so_the_stats_go_to_the_project():
+    graph = Graph()
+    graph.add((PROJECT, RDF.type, Constants.NIDM["Project"]))
+
+    add_seg_data(graph, {}, SUBJECT, STATS, add_to_nidm=True, forceagent=True)
+
+    assert _sessions(graph) == set()
+    assert _part_of(graph) == {PROJECT}
+
+
+def test_an_input_without_a_project_is_an_error_and_is_left_unchanged():
+    graph = _input_graph(sessions=("1",))
+    graph.remove((PROJECT, None, None))
+    before = set(graph)
+
+    with pytest.raises(ProjectLookupError):
+        add_seg_data(graph, {}, SUBJECT, STATS, add_to_nidm=True)
+
+    assert set(graph) == before
+
+
+# The same rule through the command line, as the FreeSurfer BIDS app calls it.
+
+MULTISESSION_TTL = """
+@prefix prov: <http://www.w3.org/ns/prov#> .
+@prefix ndar: <https://ndar.nih.gov/api/datadictionary/v2/dataelement/> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+@prefix nidm: <http://purl.org/nidash/nidm#> .
+@prefix dct: <http://purl.org/dc/terms/> .
+@prefix sio: <http://semanticscience.org/resource/> .
+@prefix nfo: <http://www.semanticdesktop.org/ontologies/2007/03/22/nfo#> .
+@prefix bids: <http://bids.neuroimaging.io/> .
+@prefix ex: <http://example.org/> .
+ex:project a nidm:Project, prov:Activity .
+ex:subject a prov:Agent, prov:Person ; ndar:src_subject_id "51456"^^xsd:string .
+""" + "".join(f"""
+ex:session-{ses} a nidm:Session, prov:Activity ; bids:session_number "{ses}" ; dct:isPartOf ex:project .
+ex:acq-{ses} a nidm:Acquisition, prov:Activity ; dct:isPartOf ex:session-{ses} ;
+    prov:qualifiedAssociation [ a prov:Association ; prov:agent ex:subject ; prov:hadRole sio:Subject ] .
+ex:t1w-{ses} a nidm:AcquisitionObject, prov:Entity ; prov:wasGeneratedBy ex:acq-{ses} ;
+    nidm:hadAcquisitionModality nidm:MagneticResonanceImaging ; nidm:hadImageUsageType nidm:Anatomical ;
+    nfo:filename "bids::sub-0051456/ses-{ses}/anat/sub-0051456_ses-{ses}_T1w.nii.gz" .
+""" for ses in ("1", "2"))
+
+
+def test_the_command_line_puts_every_stats_file_in_the_named_images_session(tmp_path):
+    subject_dir = make_subject_dir(tmp_path)
+    nidm = tmp_path / "nidm.ttl"
+    nidm.write_text(MULTISESSION_TTL)
+
+    result = run("-s", str(subject_dir), "-n", str(nidm),
+                 "-acq_filename", "sub-0051456_ses-2_T1w.nii.gz")
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    g = Graph().parse(nidm, format="turtle")
+    assert _sessions(g) == {EX["session-1"], EX["session-2"]}
+    activities = set(g.subjects(Constants.DCT["description"], None))
+    assert len(activities) == 2
+    for activity in activities:
+        assert set(g.objects(activity, Constants.DCT["isPartOf"])) == {EX["session-2"]}
+
+
+def test_the_command_line_refuses_an_input_without_a_project(tmp_path):
+    subject_dir = make_subject_dir(tmp_path)
+    nidm = tmp_path / "nidm.ttl"
+    nidm.write_text(MULTISESSION_TTL.replace("ex:project a nidm:Project, prov:Activity .", ""))
+    before = md5(nidm)
+
+    result = run("-s", str(subject_dir), "-n", str(nidm), "--forcenidm")
+
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "no nidm:Project" in result.stderr
+    assert md5(nidm) == before
