@@ -16,7 +16,7 @@ import pytest
 from rdflib import BNode, Graph, Literal, Namespace, RDF, URIRef, XSD
 
 from segstats_jsonld._pynidm import NIDM_SUBJECTID_URI, Constants
-from segstats_jsonld.fs_to_nidm import ProjectLookupError, add_seg_data
+from segstats_jsonld.fs_to_nidm import ProjectLookupError, _check_csv_subjects, add_seg_data
 from segstats_jsonld.tests.test_cli_options import make_subject_dir, md5, run
 
 NFO = Namespace("http://www.semanticdesktop.org/ontologies/2007/03/22/nfo#")
@@ -164,6 +164,15 @@ def test_csv_rows_cannot_name_an_image_so_a_multisession_subject_goes_to_the_pro
     assert _part_of(graph) == {PROJECT}
 
 
+def test_a_csv_row_of_a_single_session_subject_reuses_its_session():
+    graph = _input_graph(sessions=("1",))
+
+    add_seg_data(graph, {}, SUBJECT, STATS, add_to_nidm=True, from_csv=True)
+
+    assert _sessions(graph) == {EX["session/1"]}
+    assert _part_of(graph) == {EX["session/1"]}
+
+
 def test_a_subject_added_by_forcenidm_has_no_acquisition_so_the_stats_go_to_the_project():
     graph = Graph()
     graph.add((PROJECT, RDF.type, Constants.NIDM["Project"]))
@@ -183,6 +192,24 @@ def test_an_input_without_a_project_is_an_error_and_is_left_unchanged():
         add_seg_data(graph, {}, SUBJECT, STATS, add_to_nidm=True)
 
     assert set(graph) == before
+
+
+def test_forcenidm_does_not_add_a_subject_to_an_input_without_a_project():
+    graph = Graph()
+    before = set(graph)
+
+    with pytest.raises(ProjectLookupError):
+        add_seg_data(graph, {}, SUBJECT, STATS, add_to_nidm=True, forceagent=True)
+
+    assert set(graph) == before
+
+
+def test_the_csv_pre_check_refuses_an_input_without_a_project(tmp_path):
+    nidm = tmp_path / "nidm.ttl"
+    nidm.write_text(MULTISESSION_TTL.replace("ex:project a nidm:Project, prov:Activity .", ""))
+
+    with pytest.raises(ProjectLookupError):
+        _check_csv_subjects(str(nidm), ["51456"], forceagent=True)
 
 
 # The same rule through the command line, as the FreeSurfer BIDS app calls it.
@@ -226,6 +253,21 @@ def test_the_command_line_puts_every_stats_file_in_the_named_images_session(tmp_
         assert set(g.objects(activity, Constants.DCT["isPartOf"])) == {EX["session-2"]}
 
 
+def test_the_command_line_with_one_stats_file_uses_the_named_images_session(tmp_path):
+    subject_dir = make_subject_dir(tmp_path, stats=("aseg.stats",))
+    nidm = tmp_path / "nidm.ttl"
+    nidm.write_text(MULTISESSION_TTL)
+
+    result = run("-f", str(subject_dir / "stats" / "aseg.stats"), "-subjid", "sub-0051456",
+                 "-n", str(nidm), "-acq_filename", "sub-0051456_ses-2_T1w.nii.gz")
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    g = Graph().parse(nidm, format="turtle")
+    assert _sessions(g) == {EX["session-1"], EX["session-2"]}
+    (activity,) = g.subjects(Constants.DCT["description"], None)
+    assert set(g.objects(activity, Constants.DCT["isPartOf"])) == {EX["session-2"]}
+
+
 def test_the_command_line_refuses_an_input_without_a_project(tmp_path):
     subject_dir = make_subject_dir(tmp_path)
     nidm = tmp_path / "nidm.ttl"
@@ -235,5 +277,8 @@ def test_the_command_line_refuses_an_input_without_a_project(tmp_path):
     result = run("-s", str(subject_dir), "-n", str(nidm), "--forcenidm")
 
     assert result.returncode == 1, result.stdout + result.stderr
-    assert "no nidm:Project" in result.stderr
+    assert "Traceback" not in result.stderr
+    last_line = result.stderr.strip().splitlines()[-1]
+    assert last_line.startswith("fs_to_nidm.py: error:") and "no nidm:Project" in last_line
     assert md5(nidm) == before
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["nidm.ttl", "sub-0051456"]

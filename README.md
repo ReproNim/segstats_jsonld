@@ -113,8 +113,8 @@ options:
                         exactly one of the subject's anatomical acquisitions, and left unlinked
                         otherwise. Without it the stats are linked only when the subject has a
                         single anatomical acquisition. The stats are part of the input NIDM
-                        Session(s) of the linked acquisitions, or of its Project when none of them
-                        belongs to a Session or the stats are left unlinked
+                        Session(s) of the linked acquisitions, or of every Project in it when none
+                        of them belongs to a Session or the stats are left unlinked
 ```
 
 ### Changes in behaviour from earlier releases
@@ -145,8 +145,10 @@ options:
   to, which is how `-acq_filename` selects the session for a multisession subject (images named
   from several sessions make it part of each); when the stats are left unlinked or the linked
   acquisitions belong to no Session, it is part of every `nidm:Project` in the input. A new
-  document (`-o`) gets a Project and no Session. A `-n` file without a `nidm:Project` fails (exit 1)
-  and writes nothing; earlier releases failed on it with a Python `UnboundLocalError`.
+  document (`-o`) gets no Session; the stats activity is part of a new Project. A `-n` file
+  without a `nidm:Project` fails (exit 1) before any change to it, and with `-s` or `-f` before
+  writing anything; `-csv` checks it before the interactive variable mapping. Earlier releases
+  failed on it with a Python `UnboundLocalError`.
 - `-j` with both `-s` and `-n` is refused with a message naming the alternatives (earlier releases
   failed on it with an rdflib plugin error).
 

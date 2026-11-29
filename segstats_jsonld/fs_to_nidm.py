@@ -567,15 +567,25 @@ def _add_forced_subject_agent(nidmdoc, subjid, created_agents):
     return agent
 
 
+def _require_project(graph):
+    """Raise ProjectLookupError when graph has no nidm:Project for the stats to be part of."""
+    if (None, RDF.type, Constants.NIDM['Project']) not in graph:
+        raise ProjectLookupError("the input NIDM has no nidm:Project to add the FreeSurfer stats "
+                                 "to; give a NIDM file made by bidsmri2nidm, or use -o OUTPUT_DIR "
+                                 "instead of -n to write a new document")
+
+
 def _check_csv_subjects(nidm_file, subject_ids, forceagent):
     """
-    Raise SubjectLookupError if any of the -csv rows' subject ids would fail the
+    Raise ProjectLookupError if the input NIDM has no nidm:Project, and
+    SubjectLookupError if any of the -csv rows' subject ids would fail the
     lookup add_seg_data makes, without asking anything or writing anything. Runs
     the same lookup, in row order, on a throwaway copy of the input NIDM, adding
     the agents --forcenidm would add as it goes.
     """
     graph = Graph()
     graph.parse(nidm_file, format=util.guess_format(nidm_file))
+    _require_project(graph)
     created = set()
     with contextlib.redirect_stdout(StringIO()), warnings.catch_warnings():
         warnings.simplefilter("ignore")
@@ -622,14 +632,11 @@ def add_seg_data(nidmdoc, header, subjid, fs_stats_entity_id, add_to_nidm=False,
     nidm = Namespace(Constants.NIDM)
     nidmdoc.bind("nidm",nidm)
 
-    # identify the input subject before anything is added, so a lookup that
-    # fails leaves the graph as it was
     used_acquisitions = []
+    # check the project and identify the input subject before anything is added,
+    # so a lookup that fails leaves the graph as it was
     if add_to_nidm:
-        if (None, RDF.type, Constants.NIDM['Project']) not in nidmdoc:
-            raise ProjectLookupError("the input NIDM has no nidm:Project to add the FreeSurfer stats "
-                                     "to; give a NIDM file made by bidsmri2nidm, or omit -n to write "
-                                     "a new document")
+        _require_project(nidmdoc)
         if created_agents is None:
             created_agents = set()
         participant_agent = find_subject(nidmdoc, subjid, forceagent, created_agents)
@@ -822,8 +829,8 @@ def main():
                              'acquisitions with those file names if each name matches exactly one of the subject\'s '
                              'anatomical acquisitions, and left unlinked otherwise. Without it the stats are linked '
                              'only when the subject has a single anatomical acquisition. The stats are part of the '
-                             'input NIDM Session(s) of the linked acquisitions, or of its Project when none '
-                             'of them belongs to a Session or the stats are left unlinked')
+                             'input NIDM Session(s) of the linked acquisitions, or of every Project in it when '
+                             'none of them belongs to a Session or the stats are left unlinked')
     args = parser.parse_args()
 
 
