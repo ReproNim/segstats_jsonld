@@ -616,7 +616,7 @@ def add_seg_data(nidmdoc, header, subjid, fs_stats_entity_id, add_to_nidm=False,
     The stats activity is made part of (dct:isPartOf) the nidm:Sessions the used acquisitions
     belong to (all of them, when the named images come from several sessions); when none of
     them belongs to a Session, of every nidm:Project in nidmdoc. No Session is ever created. A
-    new document (add_to_nidm=False) gets a new Project and no Session.
+    new document (add_to_nidm=False) gets a new Project for each call and no Session.
     '''
 
     #for each of the header items create a dictionary where namespaces are freesurfer
@@ -818,7 +818,7 @@ def main():
                         help='With -n: if the NIDM file has no subjects at all, add a new subject agent with the '
                              'subject ID and attach the stats to it. If the file has subjects and none matches the '
                              'subject ID (compared without a leading "sub-" and leading zeros), the run fails '
-                             'with or without this option')
+                             'with or without this option. The NIDM file must have a nidm:Project either way')
     parser.add_argument('-json_map', '--json_map', dest='json_map', required=False, default=None,
                         help='If storing freesurfer segmentation data stored in a CSV file and you\'ve previously '
                              'stored the variable to Freesurfer CDE mappings, this can be reused.  Otherwise '
