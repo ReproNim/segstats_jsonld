@@ -394,6 +394,21 @@ def select_acquisition(rows, acq_filenames, subjid, from_csv=False):
     return sorted(set(chosen))
 
 
+def sessions_of(graph, acquisitions):
+    """
+    The nidm:Sessions the given AcquisitionObjects were acquired in, sorted: each object's
+    prov:wasGeneratedBy acquisition activity and that activity's dct:isPartOf, as
+    bidsmri2nidm records them. Empty when none of them belongs to a Session.
+    """
+    sessions = set()
+    for acquisition in acquisitions:
+        for activity in graph.objects(acquisition, Constants.PROV['wasGeneratedBy']):
+            for container in graph.objects(activity, Constants.DCT['isPartOf']):
+                if (container, RDF.type, Constants.NIDM['Session']) in graph:
+                    sessions.add(container)
+    return sorted(sessions)
+
+
 class SubjectLookupError(LookupError):
     """The subject the stats belong to cannot be identified in the input NIDM."""
 
@@ -654,7 +669,8 @@ def add_seg_data(nidmdoc, header, subjid, fs_stats_entity_id, add_to_nidm=False,
             # When extending an existing NIDM file, link the segmentation software activity to the
             # anatomical acquisition used to produce the stats (mirrors FSL workflow).
             res = _anatomical_acquisitions(nidmdoc, participant_agent)
-            for acq_obj in select_acquisition(res, acq_filename, subjid, from_csv=from_csv):
+            used_acquisitions = select_acquisition(res, acq_filename, subjid, from_csv=from_csv)
+            for acq_obj in used_acquisitions:
                 nidmdoc.add((software_activity, Constants.PROV['used'], acq_obj))
 
     #create a blank node and qualified association with prov:Agent for participant
@@ -667,39 +683,20 @@ def add_seg_data(nidmdoc, header, subjid, fs_stats_entity_id, add_to_nidm=False,
     # add association between FSStatsCollection and computation activity
     nidmdoc.add((URIRef(fs_stats_entity_id.uri),Constants.PROV['wasGeneratedBy'],software_activity))
 
+    # Make the stats activity part of a Session or Project that already exists; never create a
+    # Session. With an input NIDM, that is the Session the used acquisitions were made in, or,
+    # when none of them belongs to a Session, the input's Project. A new document has no
+    # Session, so the activity is part of its new Project.
     if add_to_nidm:
-        # get project uuid from NIDM doc and make association with software_activity
-        query = """
-                                    prefix nidm: <http://purl.org/nidash/nidm#>
-                                    PREFIX rdf:<http://www.w3.org/1999/02/22-rdf-syntax-ns#>
-    
-                                    select distinct ?project
-                                    where {
-    
-                                        ?project rdf:type nidm:Project .
-    
-                                    }"""
-
-        qres = nidmdoc.query(query)
-        for row in qres:
-            project_activity = row['project']
-            #nidmdoc.add((software_activity, Constants.DCT["isPartOf"], row['project']))
-
+        containers = sessions_of(nidmdoc, used_acquisitions)
+        if not containers:
+            containers = sorted(nidmdoc.subjects(RDF.type, Constants.NIDM['Project']))
     else:
         project_activity = niiri[getUUID()]
         nidmdoc.add((project_activity, RDF.type, Constants.NIDM['Project']))
-
-    # create session for this
-    session_activity = niiri[getUUID()]
-    nidmdoc.add((session_activity, RDF.type, Constants.PROV['Activity']))
-    nidmdoc.add((session_activity, RDF.type, Constants.NIDM['Session']))
-
-
-    nidmdoc.add((session_activity, Constants.DCT["isPartOf"], project_activity))
-    # associate freesurfer segmentation activity with session
-    nidmdoc.add((software_activity, Constants.DCT["isPartOf"], session_activity))
-
-
+        containers = [project_activity]
+    for container in containers:
+        nidmdoc.add((software_activity, Constants.DCT["isPartOf"], container))
 
 
 def read_buildstamp(subdir):
