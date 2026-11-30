@@ -62,7 +62,11 @@ new files (-o) or added to an existing NIDM file (-n).
 options:
   -h, --help            show this help message and exit
   -s SUBJECT_DIR, --subject_dir SUBJECT_DIR
-                        Path to Freesurfer subject directory
+                        Path to Freesurfer subject directory. The FreeSurfer version is read from
+                        scripts/build-stamp.txt and recorded as schema:softwareVersion on the
+                        FreeSurfer software agent; without a usable stamp a warning goes to stderr,
+                        nothing is asked, and the stats header version is used if it is a plain
+                        version number (else none is recorded).
   -f SEGFILE, --seg_file SEGFILE
                         Path or URL to a specific Freesurfer stats file. Check supported_files for
                         list of supported stats files.
