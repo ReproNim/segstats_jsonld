@@ -74,7 +74,7 @@ def run_fs_to_nidm(tmp_path, *extra, input_ttl=INPUT_TTL, returncode=0):
     subject_dir = tmp_path / "sub-0051456" / "freesurfer"
     (subject_dir / "stats").mkdir(parents=True)
     shutil.copy(TESTDATA / "aseg.stats", subject_dir / "stats" / "aseg.stats")
-    # without a build stamp fs_to_nidm prompts for the FreeSurfer version
+    # the build stamp gives the FreeSurfer version recorded on the software agent
     (subject_dir / "scripts").mkdir()
     (subject_dir / "scripts" / "build-stamp.txt").write_text(
         "freesurfer-linux-centos7_x86_64-7.4.1-20230614-7eb8460\n")
