@@ -944,6 +944,14 @@ def _convert(args):
                      "no output written" % (stats_dir, ", ".join(sorted(supported_files))))
         # get the freesurfer version for later use
         freesurfer_version = read_buildstamp(args.subject_dir)
+        if freesurfer_version is None:
+            # one version for the whole run: the first plain version among the stats headers,
+            # so files whose header carries only an RCS id share the agent of those that have one
+            for stats_file in sorted(glob.glob(os.path.join(stats_dir, "*.stats"))):
+                if basename(stats_file) in supported_files:
+                    freesurfer_version = version_from_stats_header(read_stats(stats_file)[1])
+                    if freesurfer_version is not None:
+                        break
         # files=['aseg.stats']
         # -subjid names the subject when the directory is not named after it
         # (e.g. <out>/sub-<id>/freesurfer); otherwise use the directory name

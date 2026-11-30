@@ -11,7 +11,7 @@ import sys
 from pathlib import Path
 
 import pytest
-from rdflib import Graph, Literal, URIRef, XSD
+from rdflib import Graph, Literal, URIRef
 
 from segstats_jsonld._pynidm import Constants
 from segstats_jsonld import fs_to_nidm
@@ -101,6 +101,16 @@ def test_a_missing_build_stamp_falls_back_to_a_plain_version_in_the_stats_header
     (agent,) = fs_agents(g)
     assert versions(g, agent) == ["8.0.0"]
     assert "build-stamp.txt" in result.stderr
+
+
+def test_a_header_version_applies_to_every_stats_file_of_the_run(tmp_path):
+    # no stamp; aseg.stats says 8.0.0, rh.aparc.stats only has an RCS id: one agent for the run
+    subject_dir = _subject_dir(tmp_path, stamp=None, stats="aseg_fs8.stats")
+    shutil.copy(TESTDATA / "rh.aparc.stats", subject_dir / "stats" / "rh.aparc.stats")
+    g, _ = _run(tmp_path, subject_dir)
+    (agent,) = fs_agents(g)
+    assert versions(g, agent) == ["8.0.0"]
+    assert len(set(g.subjects(WAS_ASSOCIATED_WITH, agent))) == 2
 
 
 def test_an_empty_build_stamp_records_no_version(tmp_path):

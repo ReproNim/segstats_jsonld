@@ -142,7 +142,7 @@ options:
   the directory and the files looked for; earlier releases exited 0 without writing anything.
 - `-j` with both `-s` and `-n` is refused with a message naming the alternatives (earlier releases
   failed on it with an rdflib plugin error).
-- The FreeSurfer version is recorded as `schema:softwareVersion` (an `xsd:string`, the predicate PyNIDM 5
+- The FreeSurfer version is recorded as `schema:softwareVersion` (a plain literal, the predicate PyNIDM 5
   reads) on the `prov:SoftwareAgent` that carries `nidm:NIDM_NEUROIMAGING_ANALYSIS_SOFTWARE` =
   FreeSurfer, with `rdfs:label` and `schema:name` "FreeSurfer"; the stats activity is linked to it with
   `prov:wasAssociatedWith` as well as the existing qualified association. With `-s` the version is
@@ -150,7 +150,9 @@ options:
   `8.0.0`, and a stamp with no dotted release number (a development build) is recorded whole. Without a
   usable stamp, or with `-f`, the `# cvs_version` line of the stats header is used if it is a plain
   version number (FreeSurfer 8 writes `8.0.0`; earlier releases write the RCS id of `mri_segstats.c`,
-  which is not a version and is ignored). Otherwise no version is written (`-csv` has no header version).
+  which is not a version and is ignored); with `-s`, the first plain version among the run's stats
+  headers applies to every stats file of that run. Otherwise no version is written (`-csv` has no
+  header version).
   An agent already in the input NIDM is reused only if it carries exactly that version; otherwise a new
   agent is written, so an earlier run's version is never changed. With no version, an existing agent is
   reused as before.
