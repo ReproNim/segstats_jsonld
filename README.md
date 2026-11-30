@@ -147,7 +147,7 @@ options:
   from several sessions make it part of each); when the stats are left unlinked or the linked
   acquisitions belong to no Session, it is part of every `nidm:Project` in the input. A new
   document (`-o`) gets no Session; the stats activity is part of a new Project (with `-csv`, one
-  per row, as before). A `-n` file
+  per row plus one with no members, as before). A `-n` file
   without a `nidm:Project` fails (exit 1) before any change to it, and with `-s` or `-f` before
   writing anything; `-csv` checks it before the interactive variable mapping. Earlier releases
   failed on it with a Python `UnboundLocalError`.
