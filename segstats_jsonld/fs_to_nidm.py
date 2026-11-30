@@ -49,6 +49,7 @@ from segstats_jsonld._pynidm import (
 # standard library
 from pickle import dumps
 import os
+import re
 import sys
 from os.path import join,basename,splitext,isfile,dirname
 from socket import getfqdn
@@ -565,7 +566,68 @@ def _check_csv_subjects(nidm_file, subject_ids, forceagent):
                 _add_forced_subject_agent(graph, subjid, created)
 
 
-def add_seg_data(nidmdoc, header, subjid, fs_stats_entity_id, add_to_nidm=False, forceagent=False, description=None, acq_filename=None, created_agents=None, from_csv=False):
+#: schema:softwareVersion, the predicate PyNIDM 5 writes and queries for the version of a
+#: prov:SoftwareAgent (same choice as ants_seg_to_nidm); nidm:NIDM_0000122 is not written.
+SCHEMA = Namespace("http://schema.org/")
+SOFTWARE_VERSION = SCHEMA["softwareVersion"]
+SOFTWARE_NAME = SCHEMA["name"]
+RDFS_LABEL = URIRef("http://www.w3.org/2000/01/rdf-schema#label")
+FREESURFER_AGENT_NAME = "FreeSurfer"
+
+# a dotted release number such as 8.0.0, 7.4.1 or (in older stamps) v6.0.0
+_RELEASE = re.compile(r"v?(\d+\.\d+(?:\.\d+)*)")
+
+
+def version_from_build_stamp(text):
+    """The FreeSurfer version in the text of scripts/build-stamp.txt, or None.
+
+    ``freesurfer-linux-ubuntu22_x86_64-8.0.0-20250204-0f2bd3a`` gives ``8.0.0`` and
+    ``freesurfer-Linux-centos6_x86_64-stable-pub-v6.0.0-2beb96c`` gives ``6.0.0``.
+    A stamp with no dotted release number (a development build) is recorded whole, since the
+    stamp is then the only statement of what ran. Empty text, "unknown" and text with more than
+    one line are not versions: None.
+    """
+    if text is None:
+        return None
+    stamp = str(text).strip()
+    if not stamp or stamp.lower() == "unknown" or "\n" in stamp or "\r" in stamp:
+        return None
+    for token in stamp.split("-"):
+        match = _RELEASE.fullmatch(token)
+        if match:
+            return match.group(1)
+    return stamp
+
+
+def version_from_stats_header(header):
+    """The version in a stats header's ``cvs_version`` line, only if it is a plain version number.
+
+    FreeSurfer 8 writes ``8.0.0``; earlier releases write the RCS id of mri_segstats.c
+    (``$Id: mri_segstats.c,v 1.121 ... $``), which is a file revision, not a FreeSurfer version.
+    """
+    value = str((header or {}).get("cvs_version", "")).strip()
+    return value if re.fullmatch(r"\d+\.\d+(?:\.\d+)*", value) else None
+
+
+def _freesurfer_agent(nidmdoc, niiri, version):
+    """The FreeSurfer software agent to describe, reusing one from the input NIDM only if it can.
+
+    Without a version any existing FreeSurfer agent is reused, as before. With one, an agent is
+    reused only if it already carries exactly that version (compared as strings, so plain and
+    xsd:string literals agree): adding a version to an agent written by an earlier run would
+    claim that run used this version, and a second version would contradict the first.
+    """
+    candidates = list(nidmdoc.subjects(predicate=Constants.NIDM_NEUROIMAGING_ANALYSIS_SOFTWARE,
+                                       object=URIRef(Constants.FREESURFER)))
+    if version is None:
+        return candidates[0] if candidates else niiri[getUUID()]
+    for agent in candidates:
+        if version in {str(o) for o in nidmdoc.objects(agent, SOFTWARE_VERSION)}:
+            return agent
+    return niiri[getUUID()]
+
+
+def add_seg_data(nidmdoc, header, subjid, fs_stats_entity_id, add_to_nidm=False, forceagent=False, description=None, acq_filename=None, created_agents=None, from_csv=False, freesurfer_version=None):
     '''
     WIP: this function creates a NIDM file of brain volume data and if user supplied a NIDM-E file it will add brain volumes to the
     NIDM-E file for the matching subject ID
@@ -580,6 +642,9 @@ def add_seg_data(nidmdoc, header, subjid, fs_stats_entity_id, add_to_nidm=False,
         pick their AcquisitionObjects in the input NIDM (see select_acquisition)
     :param created_agents: set of subject agents created by earlier calls in the same run
         (see find_subject); updated in place
+    :param freesurfer_version: version of FreeSurfer that produced the stats, recorded as
+        schema:softwareVersion on the FreeSurfer software agent. Without it the stats header's
+        ``cvs_version`` is used if it is a plain version number; otherwise no version is recorded.
     :return:
     :raises SubjectLookupError: with add_to_nidm, when the subject cannot be identified
     '''
@@ -627,15 +692,18 @@ def add_seg_data(nidmdoc, header, subjid, fs_stats_entity_id, add_to_nidm=False,
 
     #create software agent and associate with software activity
     #search and see if a software agent exists for this software, if so use it, if not create it
-    for software_uid in nidmdoc.subjects(predicate=Constants.NIDM_NEUROIMAGING_ANALYSIS_SOFTWARE,object=URIRef(Constants.FREESURFER) ):
-        software_agent = software_uid
-        break
-    else:
-        software_agent = niiri[getUUID()]
+    if freesurfer_version is None:
+        freesurfer_version = version_from_stats_header(header)
+    software_agent = _freesurfer_agent(nidmdoc, niiri, freesurfer_version)
     nidmdoc.add((software_agent,RDF.type,Constants.PROV['Agent']))
-    neuro_soft=Namespace(Constants.NIDM_NEUROIMAGING_ANALYSIS_SOFTWARE)
     nidmdoc.add((software_agent,Constants.NIDM_NEUROIMAGING_ANALYSIS_SOFTWARE,URIRef(Constants.FREESURFER)))
     nidmdoc.add((software_agent,RDF.type,Constants.PROV["SoftwareAgent"]))
+    if freesurfer_version is not None:
+        nidmdoc.add((software_agent,RDFS_LABEL,Literal(FREESURFER_AGENT_NAME)))
+        nidmdoc.add((software_agent,SOFTWARE_NAME,Literal(FREESURFER_AGENT_NAME)))
+        if freesurfer_version not in {str(o) for o in nidmdoc.objects(software_agent, SOFTWARE_VERSION)}:
+            nidmdoc.add((software_agent,SOFTWARE_VERSION,Literal(freesurfer_version)))
+        nidmdoc.add((software_activity,Constants.PROV['wasAssociatedWith'],software_agent))
     association_bnode = BNode()
     nidmdoc.add((software_activity,Constants.PROV['qualifiedAssociation'],association_bnode))
     nidmdoc.add((association_bnode,RDF.type,Constants.PROV['Association']))
@@ -704,28 +772,27 @@ def add_seg_data(nidmdoc, header, subjid, fs_stats_entity_id, add_to_nidm=False,
 
 def read_buildstamp(subdir):
     """
-    if provided with a freesurfer subject directory, check whether the build_stamp.txt file
-    exists, and if so, extract the freesurfer version.
+    Read the FreeSurfer version from <subdir>/scripts/build-stamp.txt.
+
+    Never prompts: the converter runs in batch jobs with no stdin. A missing or unreadable
+    stamp, or one with no usable version, prints a warning to stderr and returns None; the
+    caller then records no version (or the stats header's, see version_from_stats_header).
     :param subdir: path to subject directory, e.g. args.subject_dir
+    :return: the version (see version_from_build_stamp) or None
     """
-    if os.path.exists(subdir):
-        try:
-            with open(subdir + '/scripts/build-stamp.txt', 'r') as f:
-                freesurfer_version = f.readlines()[0]
-        # except a FileNotFound error
-        except OSError as e:
-            freesurfer_version = input(
-                """
-                Could not find a build timestamp in the supplied subject directory.
-                The used freesurfer version can not be extracted. Please enter the
-                version of freesurfer you are using, if available: """
-                or "")
-    return freesurfer_version
-
-
-
-
-
+    stamp_file = os.path.join(subdir, 'scripts', 'build-stamp.txt')
+    try:
+        with open(stamp_file, 'r') as f:
+            text = f.read()
+    except (OSError, UnicodeDecodeError) as e:
+        print("WARNING: could not read %s (%s); the FreeSurfer version is not taken from the "
+              "build stamp" % (stamp_file, e.strerror or type(e).__name__), file=sys.stderr)
+        return None
+    version = version_from_build_stamp(text)
+    if version is None:
+        print("WARNING: %s holds no FreeSurfer version; the version is not taken from the build "
+              "stamp" % stamp_file, file=sys.stderr)
+    return version
 
 
 def test_connection(remote=False):
@@ -763,7 +830,11 @@ def main():
     group2 = parser.add_mutually_exclusive_group(required=True)
 
     group.add_argument('-s', '--subject_dir', dest='subject_dir', type=str,
-                        help='Path to Freesurfer subject directory')
+                        help='Path to Freesurfer subject directory. The FreeSurfer version is read from '
+                             'scripts/build-stamp.txt and recorded as schema:softwareVersion on the '
+                             'FreeSurfer software agent; without a usable stamp a warning goes to stderr, '
+                             'nothing is asked, and the stats header version is used if it is a plain '
+                             'version number (else none is recorded).')
     group.add_argument('-f', '--seg_file', dest='segfile', type=str,help='Path or URL to a specific Freesurfer '
                             'stats file. Check supported_files for list of supported stats files.')
     group.add_argument('-csv', '--csv_file', dest='csvfile', type=str, help='Path to CSV file which includes '
@@ -903,7 +974,7 @@ def _convert(args):
 
                     # WIP: more thought needed for version that works with adding to existing NIDM file versus creating a new NIDM file....
                     add_seg_data(nidmdoc=nidmdoc,header=header,subjid=subjid,fs_stats_entity_id=e.identifier, 
-                                acq_filename=args.acq_filename)
+                                acq_filename=args.acq_filename, freesurfer_version=freesurfer_version)
 
                     #serialize NIDM file
                     if args.jsonld is not False:
@@ -941,10 +1012,12 @@ def _convert(args):
 
                     if args.forcenidm is not False:
                         add_seg_data(nidmdoc=nidmdoc,header=header,subjid=subjid,fs_stats_entity_id=e.identifier, 
-                                    acq_filename=args.acq_filename, add_to_nidm=True, created_agents=created_agents, forceagent=True)
+                                    acq_filename=args.acq_filename, add_to_nidm=True, created_agents=created_agents, forceagent=True,
+                                    freesurfer_version=freesurfer_version)
                     else:
                         add_seg_data(nidmdoc=nidmdoc,header=header,subjid=subjid,fs_stats_entity_id=e.identifier, 
-                                    acq_filename=args.acq_filename, add_to_nidm=True, created_agents=created_agents)
+                                    acq_filename=args.acq_filename, add_to_nidm=True, created_agents=created_agents,
+                                    freesurfer_version=freesurfer_version)
 
 
                     #serialize NIDM file
