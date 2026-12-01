@@ -105,7 +105,8 @@ options:
                         With -n: if the NIDM file has no subjects at all, add a new subject agent
                         with the subject ID and attach the stats to it. If the file has subjects
                         and none matches the subject ID (compared without a leading "sub-" and
-                        leading zeros), the run fails with or without this option
+                        leading zeros), the run fails with or without this option. The NIDM file
+                        must have a nidm:Project either way
   -json_map JSON_MAP, --json_map JSON_MAP
                         If storing freesurfer segmentation data stored in a CSV file and you've
                         previously stored the variable to Freesurfer CDE mappings, this can be
@@ -116,7 +117,9 @@ options:
                         to the input NIDM acquisitions with those file names if each name matches
                         exactly one of the subject's anatomical acquisitions, and left unlinked
                         otherwise. Without it the stats are linked only when the subject has a
-                        single anatomical acquisition
+                        single anatomical acquisition. The stats are part of the input NIDM
+                        Session(s) of the linked acquisitions, or of every Project in it when none
+                        of them belongs to a Session or the stats are left unlinked
 ```
 
 ### Changes in behaviour from earlier releases
@@ -140,6 +143,18 @@ options:
   the graph; `ants_seg_to_nidm` has the same function with the same rules.
 - `-s` with no supported stats file in its `stats/` directory fails (exit 1) with a message naming
   the directory and the files looked for; earlier releases exited 0 without writing anything.
+- No `nidm:Session` is created any more. Earlier releases added a new Session for every stats
+  file converted (19 for a FreeSurfer 8 subject directory) and made the stats part of it, so the
+  stats were not connected to the Session their image was acquired in. With `-n`, the stats
+  activity is now part of (`dct:isPartOf`) the input's Session of the acquisitions it is linked
+  to, which is how `-acq_filename` selects the session for a multisession subject (images named
+  from several sessions make it part of each); when the stats are left unlinked or the linked
+  acquisitions belong to no Session, it is part of every `nidm:Project` in the input. A new
+  document (`-o`) gets no Session; the stats activity is part of a new Project (with `-csv`, one
+  per row plus one with no members, as before). A `-n` file
+  without a `nidm:Project` fails (exit 1) before any change to it, and with `-s` or `-f` before
+  writing anything; `-csv` checks it before the interactive variable mapping. Earlier releases
+  failed on it with a Python `UnboundLocalError`.
 - `-j` with both `-s` and `-n` is refused with a message naming the alternatives (earlier releases
   failed on it with an rdflib plugin error).
 - The FreeSurfer version is recorded as `schema:softwareVersion` (a plain literal, with `schema:` =

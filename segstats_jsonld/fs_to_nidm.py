@@ -395,8 +395,27 @@ def select_acquisition(rows, acq_filenames, subjid, from_csv=False):
     return sorted(set(chosen))
 
 
+def sessions_of(graph, acquisitions):
+    """
+    The nidm:Sessions the given AcquisitionObjects were acquired in, sorted: each object's
+    prov:wasGeneratedBy acquisition activity and that activity's dct:isPartOf, as
+    bidsmri2nidm records them. Empty when none of them belongs to a Session.
+    """
+    sessions = set()
+    for acquisition in acquisitions:
+        for activity in graph.objects(acquisition, Constants.PROV['wasGeneratedBy']):
+            for container in graph.objects(activity, Constants.DCT['isPartOf']):
+                if (container, RDF.type, Constants.NIDM['Session']) in graph:
+                    sessions.add(container)
+    return sorted(sessions)
+
+
 class SubjectLookupError(LookupError):
     """The subject the stats belong to cannot be identified in the input NIDM."""
+
+
+class ProjectLookupError(LookupError):
+    """The input NIDM has no nidm:Project to attach the stats to."""
 
 
 def normalise_subject_id(subject_id):
@@ -549,15 +568,25 @@ def _add_forced_subject_agent(nidmdoc, subjid, created_agents):
     return agent
 
 
+def _require_project(graph):
+    """Raise ProjectLookupError when graph has no nidm:Project for the stats to be part of."""
+    if (None, RDF.type, Constants.NIDM['Project']) not in graph:
+        raise ProjectLookupError("the input NIDM has no nidm:Project to add the FreeSurfer stats "
+                                 "to; give a NIDM file made by bidsmri2nidm, or use -o OUTPUT_DIR "
+                                 "instead of -n to write a new document")
+
+
 def _check_csv_subjects(nidm_file, subject_ids, forceagent):
     """
-    Raise SubjectLookupError if any of the -csv rows' subject ids would fail the
+    Raise ProjectLookupError if the input NIDM has no nidm:Project, and
+    SubjectLookupError if any of the -csv rows' subject ids would fail the
     lookup add_seg_data makes, without asking anything or writing anything. Runs
     the same lookup, in row order, on a throwaway copy of the input NIDM, adding
     the agents --forcenidm would add as it goes.
     """
     graph = Graph()
     graph.parse(nidm_file, format=util.guess_format(nidm_file))
+    _require_project(graph)
     created = set()
     with contextlib.redirect_stdout(StringIO()), warnings.catch_warnings():
         warnings.simplefilter("ignore")
@@ -648,7 +677,13 @@ def add_seg_data(nidmdoc, header, subjid, fs_stats_entity_id, add_to_nidm=False,
         schema:softwareVersion on the FreeSurfer software agent. Without it the stats header's
         ``cvs_version`` is used if it is a plain version number; otherwise no version is recorded.
     :return:
+    :raises ProjectLookupError: with add_to_nidm, when nidmdoc has no nidm:Project
     :raises SubjectLookupError: with add_to_nidm, when the subject cannot be identified
+
+    The stats activity is made part of (dct:isPartOf) the nidm:Sessions the used acquisitions
+    belong to (all of them, when the named images come from several sessions); when none of
+    them belongs to a Session, of every nidm:Project in nidmdoc. No Session is ever created. A
+    new document (add_to_nidm=False) gets a new Project for each call and no Session.
     '''
 
     #for each of the header items create a dictionary where namespaces are freesurfer
@@ -664,9 +699,11 @@ def add_seg_data(nidmdoc, header, subjid, fs_stats_entity_id, add_to_nidm=False,
     nidm = Namespace(Constants.NIDM)
     nidmdoc.bind("nidm",nidm)
 
-    # identify the input subject before anything is added, so a lookup that
-    # fails leaves the graph as it was
+    used_acquisitions = []
+    # check the project and identify the input subject before anything is added,
+    # so a lookup that fails leaves the graph as it was
     if add_to_nidm:
+        _require_project(nidmdoc)
         if created_agents is None:
             created_agents = set()
         participant_agent = find_subject(nidmdoc, subjid, forceagent, created_agents)
@@ -724,7 +761,8 @@ def add_seg_data(nidmdoc, header, subjid, fs_stats_entity_id, add_to_nidm=False,
             # When extending an existing NIDM file, link the segmentation software activity to the
             # anatomical acquisition used to produce the stats (mirrors FSL workflow).
             res = _anatomical_acquisitions(nidmdoc, participant_agent)
-            for acq_obj in select_acquisition(res, acq_filename, subjid, from_csv=from_csv):
+            used_acquisitions = select_acquisition(res, acq_filename, subjid, from_csv=from_csv)
+            for acq_obj in used_acquisitions:
                 nidmdoc.add((software_activity, Constants.PROV['used'], acq_obj))
 
     #create a blank node and qualified association with prov:Agent for participant
@@ -737,39 +775,20 @@ def add_seg_data(nidmdoc, header, subjid, fs_stats_entity_id, add_to_nidm=False,
     # add association between FSStatsCollection and computation activity
     nidmdoc.add((URIRef(fs_stats_entity_id.uri),Constants.PROV['wasGeneratedBy'],software_activity))
 
+    # Make the stats activity part of a Session or Project that already exists; never create a
+    # Session. With an input NIDM, that is the Session the used acquisitions were made in, or,
+    # when none of them belongs to a Session, the input's Project. A new document has no
+    # Session, so the activity is part of its new Project.
     if add_to_nidm:
-        # get project uuid from NIDM doc and make association with software_activity
-        query = """
-                                    prefix nidm: <http://purl.org/nidash/nidm#>
-                                    PREFIX rdf:<http://www.w3.org/1999/02/22-rdf-syntax-ns#>
-    
-                                    select distinct ?project
-                                    where {
-    
-                                        ?project rdf:type nidm:Project .
-    
-                                    }"""
-
-        qres = nidmdoc.query(query)
-        for row in qres:
-            project_activity = row['project']
-            #nidmdoc.add((software_activity, Constants.DCT["isPartOf"], row['project']))
-
+        containers = sessions_of(nidmdoc, used_acquisitions)
+        if not containers:
+            containers = sorted(nidmdoc.subjects(RDF.type, Constants.NIDM['Project']))
     else:
         project_activity = niiri[getUUID()]
         nidmdoc.add((project_activity, RDF.type, Constants.NIDM['Project']))
-
-    # create session for this
-    session_activity = niiri[getUUID()]
-    nidmdoc.add((session_activity, RDF.type, Constants.PROV['Activity']))
-    nidmdoc.add((session_activity, RDF.type, Constants.NIDM['Session']))
-
-
-    nidmdoc.add((session_activity, Constants.DCT["isPartOf"], project_activity))
-    # associate freesurfer segmentation activity with session
-    nidmdoc.add((software_activity, Constants.DCT["isPartOf"], session_activity))
-
-
+        containers = [project_activity]
+    for container in containers:
+        nidmdoc.add((software_activity, Constants.DCT["isPartOf"], container))
 
 
 def read_buildstamp(subdir):
@@ -872,7 +891,7 @@ def main():
                         help='With -n: if the NIDM file has no subjects at all, add a new subject agent with the '
                              'subject ID and attach the stats to it. If the file has subjects and none matches the '
                              'subject ID (compared without a leading "sub-" and leading zeros), the run fails '
-                             'with or without this option')
+                             'with or without this option. The NIDM file must have a nidm:Project either way')
     parser.add_argument('-json_map', '--json_map', dest='json_map', required=False, default=None,
                         help='If storing freesurfer segmentation data stored in a CSV file and you\'ve previously '
                              'stored the variable to Freesurfer CDE mappings, this can be reused.  Otherwise '
@@ -882,7 +901,9 @@ def main():
                              'computed from (several for repeated runs). The stats are linked to the input NIDM '
                              'acquisitions with those file names if each name matches exactly one of the subject\'s '
                              'anatomical acquisitions, and left unlinked otherwise. Without it the stats are linked '
-                             'only when the subject has a single anatomical acquisition')
+                             'only when the subject has a single anatomical acquisition. The stats are part of the '
+                             'input NIDM Session(s) of the linked acquisitions, or of every Project in it when '
+                             'none of them belongs to a Session or the stats are left unlinked')
     args = parser.parse_args()
 
 
@@ -908,7 +929,7 @@ def main():
 
     try:
         _convert(args)
-    except SubjectLookupError as err:
+    except (SubjectLookupError, ProjectLookupError) as err:
         # nothing has been written when the lookup fails
         sys.exit("fs_to_nidm.py: error: %s" % err)
 
