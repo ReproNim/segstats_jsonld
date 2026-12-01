@@ -69,8 +69,9 @@ def constants_used():
     here, and so does any module other than the shim that imports from
     ``nidm`` at all, since a constants module imported as a module object
     (``from nidm.linkml.core import namespaces``) is not followed. Other
-    routes, such as passing Constants to a function or binding it to another
-    name, are not looked for.
+    routes, such as passing Constants to a function, binding it to another
+    name, or a dynamic import (importlib.import_module, __import__), are not
+    looked for.
     """
     used = {}
     for path in sorted(PACKAGE.rglob("*.py")):
