@@ -60,32 +60,44 @@ def _is_constants(expr):
 
 
 def constants_used():
-    """The Constants attributes each module of the package reads, by file name.
+    """The Constants attributes each module of the package reads, keyed by its
+    path relative to the package (``_pynidm.py``, ``mapping_data/x.py``).
 
     Counted: ``Constants.NAME``, ``<module>.Constants.NAME``, and a name
     imported from one of PyNIDM's constants modules (CONSTANT_MODULES). A
     module that renames Constants on import or reads it with getattr fails
-    here. Other routes, such as passing Constants to a function or binding it
-    to another name, are not looked for.
+    here, and so does any module other than the shim that imports from
+    ``nidm`` at all, since a constants module imported as a module object
+    (``from nidm.linkml.core import namespaces``) is not followed. Other
+    routes, such as passing Constants to a function or binding it to another
+    name, are not looked for.
     """
     used = {}
     for path in sorted(PACKAGE.rglob("*.py")):
-        if "tests" in path.relative_to(PACKAGE).parts:
+        rel = path.relative_to(PACKAGE)
+        if "tests" in rel.parts:
             continue
+        key = rel.as_posix()
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if key != "_pynidm.py":
+                pynidm = ([a.name for a in node.names if a.name.split(".")[0] == "nidm"]
+                          if isinstance(node, ast.Import) else
+                          [node.module] if isinstance(node, ast.ImportFrom) and node.level == 0
+                          and (node.module or "").split(".")[0] == "nidm" else [])
+                assert not pynidm, f"{key} imports {pynidm}; take PyNIDM names from _pynidm.py"
             if isinstance(node, ast.ImportFrom) and node.module in CONSTANT_MODULES:
                 for alias in node.names:
-                    used.setdefault(path.name, set()).add(alias.name)
+                    used.setdefault(key, set()).add(alias.name)
             if isinstance(node, (ast.Import, ast.ImportFrom)):
                 renamed = [a.asname for a in node.names
                            if a.name.split(".")[-1] == "Constants" and a.asname]
-                assert not renamed, f"{path.name} imports Constants as {renamed}"
+                assert not renamed, f"{key} imports Constants as {renamed}"
             elif isinstance(node, ast.Call):
                 indirect = (isinstance(node.func, ast.Name) and node.func.id == "getattr"
                             and node.args and _is_constants(node.args[0]))
-                assert not indirect, f"{path.name} reads Constants with getattr"
+                assert not indirect, f"{key} reads Constants with getattr"
             elif isinstance(node, ast.Attribute) and _is_constants(node.value):
-                used.setdefault(path.name, set()).add(node.attr)
+                used.setdefault(key, set()).add(node.attr)
     return {name: names - NOT_TERMS for name, names in used.items()}
 
 
