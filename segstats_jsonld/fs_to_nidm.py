@@ -566,11 +566,14 @@ def _check_csv_subjects(nidm_file, subject_ids, forceagent):
                 _add_forced_subject_agent(graph, subjid, created)
 
 
-#: schema:softwareVersion, the predicate PyNIDM 5 writes and queries for the version of a
-#: prov:SoftwareAgent (same choice as ants_seg_to_nidm); nidm:NIDM_0000122 is not written.
-SCHEMA = Namespace("http://schema.org/")
+#: schema:softwareVersion on a prov:SoftwareAgent, in the https://schema.org/ namespace that
+#: PyNIDM 5 writes (its own agents in the input NIDM use it); same choice as ants_seg_to_nidm.
+#: nidm:NIDM_0000122 is not written. Versions written by earlier runs under http://schema.org/
+#: are still read when deciding whether an input agent can be reused.
+SCHEMA = Namespace("https://schema.org/")
 SOFTWARE_VERSION = SCHEMA["softwareVersion"]
 SOFTWARE_NAME = SCHEMA["name"]
+_SOFTWARE_VERSION_READ = (SOFTWARE_VERSION, URIRef("http://schema.org/softwareVersion"))
 RDFS_LABEL = URIRef("http://www.w3.org/2000/01/rdf-schema#label")
 FREESURFER_AGENT_NAME = "FreeSurfer"
 
@@ -612,17 +615,16 @@ def version_from_stats_header(header):
 def _freesurfer_agent(nidmdoc, niiri, version):
     """The FreeSurfer software agent to describe, reusing one from the input NIDM only if it can.
 
-    Without a version any existing FreeSurfer agent is reused, as before. With one, an agent is
-    reused only if it already carries exactly that version (compared as strings, so plain and
-    xsd:string literals agree): adding a version to an agent written by an earlier run would
-    claim that run used this version, and a second version would contradict the first.
+    An agent is reused only if its versions are exactly the ones this run would record: none
+    when the version is unknown, otherwise that one version (compared as strings, so plain and
+    xsd:string literals agree; read under both http:// and https://schema.org/). Reusing an
+    agent that carries another version would claim this run used that version.
     """
-    candidates = list(nidmdoc.subjects(predicate=Constants.NIDM_NEUROIMAGING_ANALYSIS_SOFTWARE,
-                                       object=URIRef(Constants.FREESURFER)))
-    if version is None:
-        return candidates[0] if candidates else niiri[getUUID()]
+    candidates = sorted(nidmdoc.subjects(predicate=Constants.NIDM_NEUROIMAGING_ANALYSIS_SOFTWARE,
+                                         object=URIRef(Constants.FREESURFER)), key=str)
+    wanted = set() if version is None else {version}
     for agent in candidates:
-        if version in {str(o) for o in nidmdoc.objects(agent, SOFTWARE_VERSION)}:
+        if {str(o) for p in _SOFTWARE_VERSION_READ for o in nidmdoc.objects(agent, p)} == wanted:
             return agent
     return niiri[getUUID()]
 

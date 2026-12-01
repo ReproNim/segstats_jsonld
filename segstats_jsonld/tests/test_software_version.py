@@ -18,8 +18,9 @@ from segstats_jsonld import fs_to_nidm
 
 TESTDATA = Path(__file__).resolve().parent / "testdata"
 REPO_ROOT = Path(__file__).resolve().parents[2]
-SOFTWARE_VERSION = URIRef("http://schema.org/softwareVersion")
-SCHEMA_NAME = URIRef("http://schema.org/name")
+SOFTWARE_VERSION = URIRef("https://schema.org/softwareVersion")
+SCHEMA_NAME = URIRef("https://schema.org/name")
+HTTP_SCHEMA = "http://schema.org/"
 RDFS_LABEL = URIRef("http://www.w3.org/2000/01/rdf-schema#label")
 NEURO_SOFT = URIRef(str(Constants.NIDM_NEUROIMAGING_ANALYSIS_SOFTWARE))
 FREESURFER = URIRef(Constants.FREESURFER)
@@ -80,6 +81,8 @@ def test_the_version_in_the_build_stamp_is_recorded_on_the_freesurfer_agent(tmp_
     assert list(g.objects(agent, SOFTWARE_VERSION)) == [Literal("8.0.0")]
     assert (agent, RDFS_LABEL, Literal("FreeSurfer")) in g
     assert (agent, SCHEMA_NAME, Literal("FreeSurfer")) in g
+    # the https://schema.org/ namespace PyNIDM 5 writes; nothing under http://schema.org/
+    assert not [t for t in g if any(str(x).startswith(HTTP_SCHEMA) for x in t)]
     # the agent is the one the stats activity is associated with, in both ways
     (activity,) = g.subjects(WAS_ASSOCIATED_WITH, agent)
     roles = [b for b in g.objects(activity, QUALIFIED)
@@ -157,7 +160,7 @@ def test_read_buildstamp_never_prompts_and_survives_a_missing_directory(tmp_path
 
 def test_a_reused_agent_with_another_version_is_not_changed(tmp_path):
     prior = f"""{INPUT_TTL}
-@prefix schema: <http://schema.org/> .
+@prefix schema: <https://schema.org/> .
 <http://iri.nidash.org/fs-old> a prov:Agent, prov:SoftwareAgent ;
     nidm:NIDM_0000164 <{Constants.FREESURFER}> ;
     schema:softwareVersion "6.0.0" .
@@ -171,7 +174,7 @@ def test_a_reused_agent_with_another_version_is_not_changed(tmp_path):
 
 def test_a_reused_agent_with_the_same_version_is_reused(tmp_path):
     prior = f"""{INPUT_TTL}
-@prefix schema: <http://schema.org/> .
+@prefix schema: <https://schema.org/> .
 <http://iri.nidash.org/fs-old> a prov:Agent, prov:SoftwareAgent ;
     nidm:NIDM_0000164 <{Constants.FREESURFER}> ;
     schema:softwareVersion "8.0.0"^^xsd:string .
@@ -189,3 +192,30 @@ def test_an_unversioned_agent_in_the_input_is_still_reused_without_a_version(tmp
     g, _ = _run(tmp_path, _subject_dir(tmp_path), nidm_text=prior)
     assert fs_agents(g) == [URIRef("http://iri.nidash.org/fs-old")]
     assert versions(g, fs_agents(g)[0]) == []
+
+
+def _prior(version, schema="https://schema.org/"):
+    return f"""{INPUT_TTL}
+<http://iri.nidash.org/fs-old> a prov:Agent, prov:SoftwareAgent ;
+    nidm:NIDM_0000164 <{Constants.FREESURFER}> ;
+    <{schema}softwareVersion> "{version}" .
+"""
+
+
+@pytest.mark.parametrize("schema", ["https://schema.org/", "http://schema.org/"])
+def test_an_unknown_version_does_not_reuse_a_versioned_agent(tmp_path, schema):
+    # no stamp and an RCS-id header: this run's version is unknown, so it must not be
+    # attributed to the 6.0.0 agent an earlier run wrote
+    g, _ = _run(tmp_path, _subject_dir(tmp_path), nidm_text=_prior("6.0.0", schema))
+    old = URIRef("http://iri.nidash.org/fs-old")
+    others = [a for a in fs_agents(g) if a != old]
+    assert len(others) == 1 and versions(g, others[0]) == []
+    assert not list(g.subjects(WAS_ASSOCIATED_WITH, old))
+    assert not [b for b in g.subjects(PROV_AGENT, old)]
+
+
+def test_an_agent_versioned_under_http_schema_is_reused_for_the_same_version(tmp_path):
+    g, _ = _run(tmp_path, _subject_dir(tmp_path, FS8_STAMP + "\n"),
+                nidm_text=_prior("8.0.0", "http://schema.org/"))
+    assert fs_agents(g) == [URIRef("http://iri.nidash.org/fs-old")]
+    assert versions(g, fs_agents(g)[0]) == ["8.0.0"]

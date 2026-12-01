@@ -142,8 +142,8 @@ options:
   the directory and the files looked for; earlier releases exited 0 without writing anything.
 - `-j` with both `-s` and `-n` is refused with a message naming the alternatives (earlier releases
   failed on it with an rdflib plugin error).
-- The FreeSurfer version is recorded as `schema:softwareVersion` (a plain literal, the predicate PyNIDM 5
-  reads) on the `prov:SoftwareAgent` that carries `nidm:NIDM_NEUROIMAGING_ANALYSIS_SOFTWARE` =
+- The FreeSurfer version is recorded as `schema:softwareVersion` (a plain literal, with `schema:` =
+  `https://schema.org/`, the namespace PyNIDM 5 writes) on the `prov:SoftwareAgent` that carries `nidm:NIDM_NEUROIMAGING_ANALYSIS_SOFTWARE` =
   FreeSurfer, with `rdfs:label` and `schema:name` "FreeSurfer"; the stats activity is linked to it with
   `prov:wasAssociatedWith` as well as the existing qualified association. With `-s` the version is
   parsed from `scripts/build-stamp.txt`: `freesurfer-linux-ubuntu22_x86_64-8.0.0-20250204-0f2bd3a` gives
@@ -153,9 +153,9 @@ options:
   which is not a version and is ignored); with `-s`, the first plain version among the run's stats
   headers applies to every stats file of that run. Otherwise no version is written (`-csv` has no
   header version).
-  An agent already in the input NIDM is reused only if it carries exactly that version; otherwise a new
-  agent is written, so an earlier run's version is never changed. With no version, an existing agent is
-  reused as before.
+  An agent already in the input NIDM is reused only if it carries exactly that version, or, when the
+  version is unknown, no version at all (versions under `http://schema.org/` count too); otherwise a
+  new agent is written, so an earlier run's version is never changed or claimed.
 - A missing or empty `scripts/build-stamp.txt` no longer prompts for the version on stdin (which hung or
   raised `EOFError` in batch jobs, and failed with an unbound variable when the directory did not exist):
   a warning goes to stderr and the run continues.
