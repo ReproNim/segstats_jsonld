@@ -155,7 +155,9 @@ options:
   header version).
   An agent already in the input NIDM is reused only if it carries exactly that version, or, when the
   version is unknown, no version at all (versions under `http://schema.org/` count too); otherwise a
-  new agent is written, so an earlier run's version is never changed or claimed.
+  new agent is written, so an earlier run's version is never changed or claimed. A reused agent from an
+  earlier run gets its version under `https://schema.org/` too, beside the `http://schema.org/` one,
+  with the same value.
 - A missing or empty `scripts/build-stamp.txt` no longer prompts for the version on stdin (which hung or
   raised `EOFError` in batch jobs, and failed with an unbound variable when the directory did not exist):
   a warning goes to stderr and the run continues.
